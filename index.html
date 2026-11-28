@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Offline Number Scanner</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; text-align: center; }
+    video, canvas { width: 100%; max-height: 300px; background: #111; border-radius: 8px; }
+    button { padding: 12px 24px; font-size: 16px; margin: 15px 5px; cursor: pointer; border-radius: 6px; border: none; background: #0066cc; color: white; }
+    button:disabled { background: #888; }
+    #output { font-size: 24px; font-weight: bold; margin-top: 15px; padding: 15px; background: #f4f4f4; border-radius: 8px; word-break: break-all; }
+    .status { color: #555; font-size: 14px; }
+  </style>
+  <!-- Load local Tesseract library -->
+  <script src="./tesseract.min.js"></script>
+</head>
+<body>
+
+  <h2>Offline Number Extractor</h2>
+  <video id="video" autoplay playsinline></video>
+  <canvas id="canvas" style="display:none;"></canvas>
+  
+  <div>
+    <button id="captureBtn" disabled>Loading OCR...</button>
+  </div>
+  
+  <p class="status" id="status">Initializing offline engine...</p>
+  <div id="output">Numbers will appear here</div>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const captureBtn = document.getElementById('captureBtn');
+    const statusText = document.getElementById('status');
+    const outputDiv = document.getElementById('output');
+    let worker;
+
+    // 1. Start the Camera
+    async function initCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ 
+          video: { facingMode: 'environment' } // Prefers back camera on phones
+        });
+        video.srcObject = stream;
+      } catch (err) {
+        statusText.textContent = "Camera error: " + err.message;
+      }
+    }
+
+    // 2. Initialize Offline Tesseract Worker
+    async function initOCR() {
+      worker = await Tesseract.createWorker('eng', 1, {
+        workerPath: './worker.min.js',
+        corePath: './tesseract-core-simd.wasm.js',
+        langPath: './', // Looks for eng.traineddata.gz in the same folder
+      });
+
+      // Restrict OCR to only look for digits and decimal points
+      await worker.setParameters({
+        tessedit_char_whitelist: '0123456789.',
+      });
+
+      captureBtn.disabled = false;
+      captureBtn.textContent = "Capture & Extract";
+      statusText.textContent = "Ready";
+    }
+
+    // 3. Capture Frame and Extract Numbers
+    captureBtn.addEventListener('click', async () => {
+      captureBtn.disabled = true;
+      statusText.textContent = "Scanning image...";
+
+      // Draw current video frame onto hidden canvas
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      // Run OCR on the canvas
+      const { data: { text } } = await worker.recognize(canvas);
+      
+      // Filter output using Regex to extract clean numbers
+      const numbers = text.match(/\d+(\.\d+)?/g);
+      
+      outputDiv.textContent = numbers ? numbers.join(', ') : "No numbers found";
+      statusText.textContent = "Done";
+      captureBtn.disabled = false;
+    });
+
+    initCamera();
+    initOCR();
+  </script>
+</body>
+</html>
