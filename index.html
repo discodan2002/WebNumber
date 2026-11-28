@@ -3,92 +3,176 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Offline Number Scanner</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 500px; margin: 20px auto; padding: 15px; text-align: center; }
-    video, canvas { width: 100%; max-height: 300px; background: #111; border-radius: 8px; }
-    button { padding: 12px 24px; font-size: 16px; margin: 15px 5px; cursor: pointer; border-radius: 6px; border: none; background: #0066cc; color: white; }
-    button:disabled { background: #888; }
-    #output { font-size: 24px; font-weight: bold; margin-top: 15px; padding: 15px; background: #f4f4f4; border-radius: 8px; word-break: break-all; }
-    .status { color: #555; font-size: 14px; }
-  </style>
-  <!-- Load local Tesseract library -->
+  <title>Offline Number Scanner with Crop</title>
   <script src="./tesseract.min.js"></script>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      max-width: 500px;
+      margin: 1.5rem auto;
+      padding: 0 1rem;
+      text-align: center;
+    }
+    /* Wrapper holds both video and the crop overlay */
+    .camera-container {
+      position: relative;
+      width: 100%;
+      border: 2px solid #333;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #000;
+    }
+    video {
+      width: 100%;
+      display: block;
+    }
+    /* Visual Crop Guide Box */
+    #crop-guide {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 70%;
+      height: 22%;
+      border: 3px solid #00ff66;
+      border-radius: 6px;
+      /* Dims everything outside the crop box */
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+    }
+    button {
+      margin: 1rem 0;
+      padding: 12px 24px;
+      font-size: 1.1rem;
+      cursor: pointer;
+      background: #0066cc;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      width: 100%;
+    }
+    button:disabled { background: #999; }
+    
+    /* Preview of the exact cropped image sent to OCR */
+    .preview-label {
+      font-size: 0.85rem;
+      color: #666;
+      margin-top: 0.5rem;
+    }
+    canvas {
+      border: 1px dashed #666;
+      max-width: 70%;
+      margin: 0.25rem auto;
+      display: block;
+      background: #eee;
+    }
+    #result {
+      font-size: 2rem;
+      font-weight: bold;
+      margin-top: 1rem;
+      padding: 1rem;
+      background: #f4f4f4;
+      border-radius: 8px;
+    }
+  </style>
 </head>
 <body>
 
   <h2>Offline Number Extractor</h2>
-  <video id="video" autoplay playsinline></video>
-  <canvas id="canvas" style="display:none;"></canvas>
   
-  <div>
-    <button id="captureBtn" disabled>Loading OCR...</button>
+  <div class="camera-container">
+    <video id="video" autoplay playsinline></video>
+    <div id="crop-guide"></div>
   </div>
   
-  <p class="status" id="status">Initializing offline engine...</p>
-  <div id="output">Numbers will appear here</div>
+  <button id="capture-btn" disabled>Loading OCR Engine...</button>
+  <div id="status">Initializing...</div>
+
+  <div class="preview-label">Cropped Region Sent to OCR:</div>
+  <canvas id="canvas"></canvas>
+
+  <div id="result">--</div>
 
   <script>
     const video = document.getElementById('video');
+    const cropGuide = document.getElementById('crop-guide');
     const canvas = document.getElementById('canvas');
-    const captureBtn = document.getElementById('captureBtn');
+    const captureBtn = document.getElementById('capture-btn');
     const statusText = document.getElementById('status');
-    const outputDiv = document.getElementById('output');
+    const resultBox = document.getElementById('result');
     let worker;
 
-    // 1. Start the Camera
-    async function initCamera() {
+    // 1. Start the device camera
+    async function startCamera() {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ 
-          video: { facingMode: 'environment' } // Prefers back camera on phones
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' }
         });
         video.srcObject = stream;
       } catch (err) {
-        statusText.textContent = "Camera error: " + err.message;
+        statusText.textContent = "Camera Error: " + err.message;
       }
     }
 
-    // 2. Initialize Offline Tesseract Worker
+    // 2. Initialize Tesseract locally
     async function initOCR() {
-      worker = await Tesseract.createWorker('eng', 1, {
-        workerPath: './worker.min.js',
-        corePath: './', //tesseract-core-simd.wasm.js',
-        langPath: './', // Looks for eng.traineddata.gz in the same folder
-      });
+      try {
+        worker = await Tesseract.createWorker('eng', 1, {
+          workerPath: './worker.min.js',
+          corePath: './',
+          langPath: './',
+        });
 
-      // Restrict OCR to only look for digits and decimal points
-      await worker.setParameters({
-        tessedit_char_whitelist: '0123456789.',
-      });
+        await worker.setParameters({
+          tessedit_char_whitelist: '0123456789.',
+        });
 
-      captureBtn.disabled = false;
-      captureBtn.textContent = "Capture & Extract";
-      statusText.textContent = "Ready";
+        captureBtn.disabled = false;
+        captureBtn.textContent = "Capture & Extract Number";
+        statusText.textContent = "Align numbers inside the green box";
+      } catch (err) {
+        statusText.textContent = "OCR Init Error: " + err.message;
+      }
     }
 
-    // 3. Capture Frame and Extract Numbers
+    // 3. Capture only the cropped region and extract numbers
     captureBtn.addEventListener('click', async () => {
       captureBtn.disabled = true;
-      statusText.textContent = "Scanning image...";
+      statusText.textContent = "Processing cropped area...";
 
-      // Draw current video frame onto hidden canvas
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      // Get screen dimensions vs actual camera stream resolution
+      const videoRect = video.getBoundingClientRect();
+      const guideRect = cropGuide.getBoundingClientRect();
+
+      const scaleX = video.videoWidth / videoRect.width;
+      const scaleY = video.videoHeight / videoRect.height;
+
+      // Calculate exact crop coordinates on the raw video stream
+      const cropX = (guideRect.left - videoRect.left) * scaleX;
+      const cropY = (guideRect.top - videoRect.top) * scaleY;
+      const cropWidth = guideRect.width * scaleX;
+      const cropHeight = guideRect.height * scaleY;
+
+      // Resize canvas to match the cropped area and draw only that slice
+      canvas.width = cropWidth;
+      canvas.height = cropHeight;
       const ctx = canvas.getContext('2d');
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(
+        video,
+        cropX, cropY, cropWidth, cropHeight, // Source rectangle (from camera)
+        0, 0, cropWidth, cropHeight          // Destination rectangle (on canvas)
+      );
 
-      // Run OCR on the canvas
+      // Run OCR on the cropped canvas
       const { data: { text } } = await worker.recognize(canvas);
+      const extractedNumbers = text.replace(/[^0-9.]/g, '');
       
-      // Filter output using Regex to extract clean numbers
-      const numbers = text.match(/\d+(\.\d+)?/g);
-      
-      outputDiv.textContent = numbers ? numbers.join(', ') : "No numbers found";
+      resultBox.textContent = extractedNumbers || "No numbers found";
       statusText.textContent = "Done";
       captureBtn.disabled = false;
     });
 
-    initCamera();
+    startCamera();
     initOCR();
   </script>
 </body>
