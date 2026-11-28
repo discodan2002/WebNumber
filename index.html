@@ -52,7 +52,7 @@
     async function initOCR() {
       worker = await Tesseract.createWorker('eng', 1, {
         workerPath: './worker.min.js',
-        corePath: './tesseract-core-simd.wasm.js',
+        corePath: './', //tesseract-core-simd.wasm.js',
         langPath: './', // Looks for eng.traineddata.gz in the same folder
       });
 
